@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime
-from typing import Optional, Set
+from typing import Optional, Set, Union
 
 from apprise import NotifyType
 from async_lru import alru_cache
@@ -384,11 +384,11 @@ class VideoQueue(asyncio.Queue):
         self._bytes_sum -= len(data[1])
         return data
 
-    def _put(self, item: tuple[Event, bytes]):
+    def _put(self, item: Union[tuple[Event, bytes], tuple[Event, bytes, datetime, datetime]]):
         self._queue.append(item)  # type: ignore
         self._bytes_sum += len(item[1])
 
-    def full(self, item: tuple[Event, bytes] | None = None):
+    def full(self, item: Union[tuple[Event, bytes], tuple[Event, bytes, datetime, datetime]] | None = None):
         """Return True if there are maxsize bytes in the queue.
 
         optionally if `item` is provided, it will return False if there is enough space to
@@ -405,7 +405,7 @@ class VideoQueue(asyncio.Queue):
             else:
                 return self.qsize() + len(item[1]) >= self._maxsize  # type: ignore
 
-    async def put(self, item: tuple[Event, bytes]):
+    async def put(self, item: Union[tuple[Event, bytes], tuple[Event, bytes, datetime, datetime]]):
         """Put an item into the queue.
 
         Put an item into the queue. If the queue is full, wait until a free
@@ -438,7 +438,7 @@ class VideoQueue(asyncio.Queue):
                 raise
         return self.put_nowait(item)
 
-    def put_nowait(self, item: tuple[Event, bytes]):
+    def put_nowait(self, item: Union[tuple[Event, bytes], tuple[Event, bytes, datetime, datetime]]):
         """Put an item into the queue without blocking.
 
         If no free slot is immediately available, raise QueueFull.

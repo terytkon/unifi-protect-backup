@@ -5,6 +5,7 @@ import logging
 from time import sleep
 from typing import Set
 
+from expiring_dict import ExpiringDict  # type: ignore
 from uiprotect.api import ProtectApiClient
 from uiprotect.websocket import WebsocketState
 from uiprotect.data.nvr import Event
@@ -43,6 +44,8 @@ class EventListener:
         self.detection_types: Set[str] = detection_types
         self.ignore_cameras: Set[str] = ignore_cameras
         self.cameras: Set[str] = cameras
+        # Protect often sends several websocket UPDATEs with "end" for one event; dedupe bursts.
+        self._recently_queued: ExpiringDict = ExpiringDict(180)
 
     async def start(self):
         """Run main Loop."""
@@ -69,18 +72,26 @@ class EventListener:
         if not wanted_event_type(msg.new_obj, self.detection_types, self.cameras, self.ignore_cameras):
             return
 
+        # Unifi protect has started sending the event id in the websocket as a {event_id}-{camera_id} but when the
+        # API is queried they only have {event_id}. Keeping track of these both of these would be complicated so
+        # instead we fudge the ID here to match what the API returns
+        if "-" in msg.new_obj.id:
+            msg.new_obj.id = msg.new_obj.id.split("-")[0]
+
+        if msg.new_obj.id in self._recently_queued:
+            logger.debug(
+                f"Skipping duplicate websocket enqueue for {msg.new_obj.id} "
+                f"(download queue={self._event_queue.qsize()})"
+            )
+            return
+        self._recently_queued[msg.new_obj.id] = True
+
         # TODO: Will this even work? I think it will block the async loop
         while self._event_queue.full():
             logger.extra_debug("Event queue full, waiting 1s...")  # type: ignore
             sleep(1)
 
         self._event_queue.put_nowait(msg.new_obj)
-
-        # Unifi protect has started sending the event id in the websocket as a {event_id}-{camera_id} but when the
-        # API is queried they only have {event_id}. Keeping track of these both of these would be complicated so
-        # instead we fudge the ID here to match what the API returns
-        if "-" in msg.new_obj.id:
-            msg.new_obj.id = msg.new_obj.id.split("-")[0]
 
         logger.debug(f"Adding event {msg.new_obj.id} to queue (Current download queue={self._event_queue.qsize()})")
 

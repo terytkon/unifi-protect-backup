@@ -86,6 +86,18 @@ class VideoDownloaderExperimental:
         else:
             self._has_ffprobe = False
 
+    def _normalize_event_times_nvr(self, event: Event) -> None:
+        """NVR-local start/end. Naive datetimes are UTC; aware datetimes use astimezone only."""
+        nvr_tz = self._protect.bootstrap.nvr.timezone
+
+        def to_nvr(dt: datetime) -> datetime:
+            if dt.tzinfo is None:
+                return pytz.utc.localize(dt).astimezone(nvr_tz)
+            return dt.astimezone(nvr_tz)
+
+        event.start = to_nvr(event.start)
+        event.end = to_nvr(event.end)
+
     async def start(self):
         """Run main loop."""
         self.logger.info("Starting Downloader")
@@ -103,10 +115,7 @@ class VideoDownloaderExperimental:
                 self.current_event = event
                 self.logger = logging.LoggerAdapter(self.base_logger, {"event": f" [{event.id}]"})
 
-                # Fix timezones since uiprotect sets all timestamps to UTC. Instead localize them to
-                # the timezone of the unifi protect NVR.
-                event.start = event.start.replace(tzinfo=pytz.utc).astimezone(self._protect.bootstrap.nvr.timezone)
-                event.end = event.end.replace(tzinfo=pytz.utc).astimezone(self._protect.bootstrap.nvr.timezone)
+                self._normalize_event_times_nvr(event)
 
                 self.logger.info(f"Downloading event: {event.id}")
                 self.logger.debug(f"Remaining Download Queue: {self.download_queue.qsize()}")

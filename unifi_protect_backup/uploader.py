@@ -19,6 +19,20 @@ from unifi_protect_backup.utils import (
 )
 
 
+class _EventPathFormatProxy:
+    """``Event`` is shared with the websocket client and can be mutated before upload runs."""
+
+    __slots__ = ("_event", "start", "end")
+
+    def __init__(self, event: Event, start: datetime, end: datetime) -> None:
+        self._event = event
+        self.start = start
+        self.end = end
+
+    def __getattr__(self, name: str):
+        return getattr(self._event, name)
+
+
 class VideoUploader:
     """Uploads videos from the video_queue to the provided rclone destination.
 
@@ -68,7 +82,12 @@ class VideoUploader:
         self.logger.info("Starting Uploader")
         while True:
             try:
-                event, video = await self.upload_queue.get()
+                item = await self.upload_queue.get()
+                if len(item) == 4:
+                    event, video, path_start, path_end = item
+                else:
+                    event, video = item  # type: ignore[misc]
+                    path_start, path_end = event.start, event.end
                 self.current_event = event
 
                 self.logger = logging.LoggerAdapter(self.base_logger, {"event": f" [{event.id}]"})
@@ -79,12 +98,12 @@ class VideoUploader:
                     f" ({human_readable_size(self.upload_queue.qsize())})"
                 )
 
-                destination = await self._generate_file_path(event)
+                destination = await self._generate_file_path(event, path_start, path_end)
                 self.logger.debug(f" Destination: {destination}")
 
                 try:
                     await self._upload_video(video, destination, self._rclone_args)
-                    await self._update_database(event, destination)
+                    await self._update_database(event, destination, path_start, path_end)
                     self.logger.debug("Uploaded")
                 except SubprocessException:
                     self.logger.error(f" Failed to upload file: '{destination}'")
@@ -113,14 +132,16 @@ class VideoUploader:
         if returncode != 0:
             raise SubprocessException(stdout, stderr, returncode)
 
-    async def _update_database(self, event: Event, destination: str):
+    async def _update_database(
+        self, event: Event, destination: str, path_start: datetime, path_end: datetime
+    ):
         """Add the backed up event to the database along with where it was backed up to."""
-        assert isinstance(event.start, datetime)
-        assert isinstance(event.end, datetime)
+        assert isinstance(path_start, datetime)
+        assert isinstance(path_end, datetime)
         await self._db.execute(
             "INSERT INTO events VALUES "
             f"('{event.id}', '{event.type.value}', '{event.camera_id}',"
-            f"'{event.start.timestamp()}', '{event.end.timestamp()}')"
+            f"'{path_start.timestamp()}', '{path_end.timestamp()}')"
         )
 
         remote, file_path = str(destination).split(":")
@@ -132,7 +153,9 @@ class VideoUploader:
 
         await self._db.commit()
 
-    async def _generate_file_path(self, event: Event) -> pathlib.Path:
+    async def _generate_file_path(
+        self, event: Event, path_start: datetime, path_end: datetime
+    ) -> pathlib.Path:
         """Generate the rclone destination path for the provided event.
 
         Generates rclone destination path for the given even based upon the format string
@@ -147,18 +170,21 @@ class VideoUploader:
 
         Args:
             event: The event for which to create an output path
+            path_start: NVR-local start time used for naming (snapshot; live ``event`` may change)
+            path_end: NVR-local end time used for naming
 
         Returns:
             pathlib.Path: The rclone path the event should be backed up to
 
         """
         assert isinstance(event.camera_id, str)
-        assert isinstance(event.start, datetime)
-        assert isinstance(event.end, datetime)
+        assert isinstance(path_start, datetime)
+        assert isinstance(path_end, datetime)
 
+        ev_for_format = _EventPathFormatProxy(event, path_start, path_end)
         format_context = {
-            "event": event,
-            "duration_seconds": (event.end - event.start).total_seconds(),
+            "event": ev_for_format,
+            "duration_seconds": (path_end - path_start).total_seconds(),
             "detection_type": f"{event.type.value} ({' '.join(event.smart_detect_types)})"
             if event.smart_detect_types
             else f"{event.type.value}",

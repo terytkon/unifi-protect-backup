@@ -99,7 +99,7 @@ class MissingEventChecker:
             if current_download is not None:
                 downloading_event_ids.add(current_download.id)
 
-            uploading_event_ids = {event.id for event, video in self._downloader.upload_queue._queue}  # type: ignore
+            uploading_event_ids = {item[0].id for item in self._downloader.upload_queue._queue}  # type: ignore
             for uploader in self._uploaders:
                 current_upload = uploader.current_event
                 if current_upload is not None:
