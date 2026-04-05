@@ -80,6 +80,62 @@ def add_logging_level(levelName: str, levelNum: int, methodName: Optional[str] =
 
 color_logging = False
 
+# Standard Protect event UUID (RFC 4122 string form). Used to avoid truncating ids with split("-")[0].
+_PROTECT_EVENT_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+
+
+def normalize_websocket_event_id(raw_id: str, camera_id: str) -> str:
+    """Return an event id consistent with REST/API ``get_events``.
+
+    UniFi sometimes appends ``-{camera_id}`` to the websocket event id. The historical fix used
+    ``split("-")[0]``, which breaks normal UUIDs (only the first 8 hex chars remain), so the SQLite
+    primary key no longer matches ``get_events`` and the missing-event checker downloads twice.
+
+    Args:
+        raw_id: Event id from the websocket payload.
+        camera_id: Camera id on the same event (used to strip a trailing ``-{camera_id}`` suffix).
+
+    Returns:
+        Canonical id string (full UUID when applicable).
+    """
+    rid = (raw_id or "").strip()
+    if not rid:
+        return rid
+    if _PROTECT_EVENT_UUID_RE.fullmatch(rid):
+        return rid
+    cam = (camera_id or "").strip()
+    if cam and rid.endswith(f"-{cam}"):
+        prefix = rid[: -len(cam) - 1]
+        if prefix and _PROTECT_EVENT_UUID_RE.fullmatch(prefix):
+            return prefix
+        if prefix:
+            return prefix
+    return rid
+
+
+def event_id_equivalent(left: str, right: str) -> bool:
+    """True if two stored id strings refer to the same Protect event.
+
+    Handles legacy rows where the websocket bug stored only the first UUID segment (8 hex chars).
+    """
+    if left == right:
+        return True
+    if _PROTECT_EVENT_UUID_RE.fullmatch(left) and len(right) == 8 and right == left.split("-")[0]:
+        return True
+    if _PROTECT_EVENT_UUID_RE.fullmatch(right) and len(left) == 8 and left == right.split("-")[0]:
+        return True
+    return False
+
+
+def is_event_id_tracked(event_id: str, existing_ids: Set[str]) -> bool:
+    """Whether ``event_id`` is already in the DB or in-flight queues (including legacy aliases)."""
+    if event_id in existing_ids:
+        return True
+    return any(event_id_equivalent(event_id, other) for other in existing_ids)
+
 
 def add_color_to_record_levelname(record):
     """Colorizes logging level names."""

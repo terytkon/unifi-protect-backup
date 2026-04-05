@@ -11,7 +11,7 @@ from uiprotect.websocket import WebsocketState
 from uiprotect.data.nvr import Event
 from uiprotect.data.websocket import WSAction, WSSubscriptionMessage
 
-from unifi_protect_backup.utils import wanted_event_type
+from unifi_protect_backup.utils import normalize_websocket_event_id, wanted_event_type
 
 logger = logging.getLogger(__name__)
 
@@ -72,11 +72,9 @@ class EventListener:
         if not wanted_event_type(msg.new_obj, self.detection_types, self.cameras, self.ignore_cameras):
             return
 
-        # Unifi protect has started sending the event id in the websocket as a {event_id}-{camera_id} but when the
-        # API is queried they only have {event_id}. Keeping track of these both of these would be complicated so
-        # instead we fudge the ID here to match what the API returns
-        if "-" in msg.new_obj.id:
-            msg.new_obj.id = msg.new_obj.id.split("-")[0]
+        # Match REST ``get_events`` ids: keep full UUIDs; only strip a trailing ``-{camera_id}`` when present.
+        cam = (msg.new_obj.camera_id or "").strip()
+        msg.new_obj.id = normalize_websocket_event_id(msg.new_obj.id, cam)
 
         if msg.new_obj.id in self._recently_queued:
             logger.debug(

@@ -12,7 +12,7 @@ from uiprotect.data.nvr import Event
 from uiprotect.data.types import EventType
 
 from unifi_protect_backup import VideoDownloader, VideoUploader
-from unifi_protect_backup.utils import EVENT_TYPES_MAP, wanted_event_type
+from unifi_protect_backup.utils import EVENT_TYPES_MAP, is_event_id_tracked, wanted_event_type
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,9 @@ class MissingEventChecker:
 
             existing_ids = db_event_ids | downloading_event_ids | uploading_event_ids
             missing_events = {
-                event_id: event for event_id, event in unifi_events.items() if event_id not in existing_ids
+                event_id: event
+                for event_id, event in unifi_events.items()
+                if not is_event_id_tracked(event_id, existing_ids)
             }
 
             # Exclude events of unwanted types
